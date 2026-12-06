@@ -23,14 +23,14 @@ const worker = new Worker(
 
     /** This is the processor function. 
     - Whenever BullMQ assigns a job to this Worker, 
-    it executes this function and passes the BullMQ job object as bullJob.
+    it executes this function and passes the BullMQ job object as queueJob.
 
-    - bullJob —> the job stored and managed by BullMQ in Redis.
+    - queueJob —> the job stored and managed by BullMQ in Redis.
     - job -> the Mongoose model representing our application's job document.
      */
-    async (bullJob) => {
-        console.log("Received job:", bullJob.id);
-        console.log("Job data:", bullJob.data);
+    async (queueJob) => {
+        console.log("Received job:", queueJob.id);
+        console.log("Job data:", queueJob.data);
     },
     {
         connection

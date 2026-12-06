@@ -1,0 +1,119 @@
+================================================================================
+PWQ: PRODUCER - QUEUE - WORKER (BullMQ Notes)
+================================================================================
+
+1. CORE CONCEPTS
+--------------------------------------------------------------------------------
+  1. Producer  - Creates and submits work.
+  2. Queue     - Holds the submitted work until it can be processed.
+  3. Worker    - Takes work from the queue and executes it.
+
+  Flow:
+    [Producer] ---> [Queue (stored in Redis)] ---> [Worker]
+
+
+2. CODEBASE MAPPING & KEY DISTINCTIONS
+--------------------------------------------------------------------------------
+  Component        Maps To
+  ---------------  -----------------------------------------------------------
+  Producer         src/service/jobService.js (eventually)
+  Queue            src/queue/csvImport.queue.js
+  Queue Storage    Redis (external system)
+  Worker           src/worker/csvImport.worker.js
+  Work Execution   The callback function passed into `new Worker(...)`
+
+  Important Distinctions:
+    - `Queue` and `Worker` are BullMQ classes.
+    - `csvImportQueue` and `worker` are instances created from those classes.
+    - Redis is the external system where BullMQ stores and coordinates queue data.
+
+
+3. THE JOURNEY OF A JOB (STEP-BY-STEP)
+--------------------------------------------------------------------------------
+
+  Step A: Producer submits work
+  .............................
+  In `test/test-bullmq.js`:
+
+    const job = await csvImportQueue.add("test-job", {
+        message: "Hello BullMQ"
+    });
+
+  Meaning:
+    Add a piece of work named "test-job" to the queue, along with the payload
+    `{ message: "Hello BullMQ" }`. BullMQ also generates an ID for this job.
+
+  Breakdown:
+    Value                        Meaning
+    ---------------------------  ---------------------------------------------
+    csvImportQueue               The queue instance we are submitting work to
+    "test-job"                   The name of this particular job
+    { message: "Hello BullMQ" }  The data (payload) associated with the job
+
+
+  Step B: Redis stores the job
+  ............................
+  - The queue is named "csv-import-queue".
+  - Redis stores and coordinates the job's lifecycle.
+  - At this point, the job is waiting in Redis for a Worker to pick it up.
+
+
+  Step C: Worker receives and processes the job
+  .............................................
+  Worker definition:
+
+    const worker = new Worker(
+        "csv-import-queue",
+        async (bullJob) => {
+            console.log("Received job:", bullJob.id);
+        },
+        {
+            connection
+        }
+    );
+
+  Meaning:
+    Create a Worker that listens to "csv-import-queue". Whenever work arrives,
+    execute the callback function. BullMQ automatically passes the picked-up
+    job object into that function.
+
+  Note on parameter naming:
+    You can name the callback parameter whatever makes the intent clearest,
+    for example `queueJob` instead of `bullJob`:
+
+    async (queueJob) => {
+        console.log("Received job:", queueJob.id);
+    }
+
+
+  Step D: What does the Worker actually receive?
+  ..............................................
+  The job object passed to the Worker callback looks like this:
+
+    queueJob = {
+        id: "14",
+        name: "test-job",
+        data: {
+            message: "Hello BullMQ"
+        }
+    };
+
+  Accessing fields on `queueJob`:
+    Expression             What you're accessing
+    ---------------------  ---------------------------------------------------
+    queueJob.id            BullMQ-generated job ID
+    queueJob.name          Name of the job ("test-job")
+    queueJob.data          Data object submitted by the producer
+    queueJob.data.message  The actual message inside the data payload
+
+
+4. TWO SEPARATE SYSTEMS: MONGODB vs. REDIS / BULLMQ
+--------------------------------------------------------------------------------
+  Our architecture tracks two distinct types of "job" across two systems:
+
+  Aspect      MongoDB (Application Job)               Redis / BullMQ (Queue Job)
+  ----------  --------------------------------------  --------------------------
+  What it is  Our own application database document   The job managed by BullMQ
+  Example ID  MONGO_123                               14
+  Purpose     Track the CSV import request, status,   Manage and coordinate the
+              progress, errors, and final results     execution of the work
