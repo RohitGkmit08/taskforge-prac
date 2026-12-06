@@ -1,0 +1,54 @@
+const jobService = require("../service/jobService.js")
+
+async function createJob(req, res){
+    /**
+     *  req.body --> used for JSON payload
+     *  req.params --> /jobs/:id (when data source is URL parameter)
+     *  req.query --> /jobs?status=QUEUED ( when data is URL query string )
+     */
+    const {type, payload} = req.body || {};
+
+    if(
+        !type || 
+        !payload ||
+        /**This rejects strings, numbers, and arrays as payloads. */
+        typeof payload !== "object" || 
+        Array.isArray(payload)
+    )
+        {
+        return res.status(400).json({
+            message: "type and a valid payload object are required"
+        })
+    }
+
+    try {
+        const job = await jobService.createJob({type, payload});
+        return res.status(201).json({
+            job,
+            message: "a new job created"
+        });
+    } catch (err) {
+        if (err.name === "ValidationError") {
+            return res.status(400).json({
+                message: err.message
+            });
+        }
+        return res.status(500).json({
+            message: "Failed to create job"
+        });
+    }
+}
+/**
+1. Express received POST /jobs.
+2. express.json() parsed the JSON body.
+3. jobRoutes.js routed the request to jobController.createJob.
+4. The controller validated type and payload.
+5. The controller called jobService.createJob().
+6. The service called Job.create().
+7. Mongoose inserted the document into MongoDB.
+8. MongoDB returned the created document.
+9. Express sent the document back with HTTP 201.
+ */
+
+
+module.exports = {createJob}
