@@ -4,7 +4,7 @@ require("dotenv").config({
 });
 
 const connectDB = require("../src/config/db.js")
-//const Job = require("../src/models/Job.js")
+const Job = require("../src/models/Job.js");
 
 async function testJobModel() {
     try {

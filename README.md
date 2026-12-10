@@ -7,7 +7,9 @@ A Node.js background job processing learning project built with **Express 5**, *
 ```text
 .
 ├── .gitignore
+├── README.md
 └── taskforge-learning
+    ├── PWQ.txt                          # Producer-Queue-Worker (BullMQ) architecture notes
     ├── package.json
     ├── package-lock.json
     ├── src
@@ -150,6 +152,9 @@ curl -i -X POST http://localhost:3000/jobs \
 Run any of the standalone test scripts from `taskforge-learning/`:
 
 ```bash
+# Test Job model creation in MongoDB using .env config
+node test/test-job.js
+
 # Test Redis connectivity using .env config
 node test/test-redis-connection.js
 
@@ -163,5 +168,5 @@ node test/test-bullmq.js
 ## Current Implementation Notes
 
 - `POST /jobs` currently persists jobs to MongoDB via `jobService.createJob`; enqueuing created jobs onto `csvImportQueue` and updating MongoDB job status inside `csvImport.worker.js` are the next integration steps.
-- `src/service/jobService.js` and `src/worker/csvImport.worker.js` import `../models/job.js` (lowercase `j`), while the file on disk is `src/models/Job.js` (uppercase `J`). On case-sensitive filesystems (such as Linux), those imports should be updated to `../models/Job.js`.
-- In `test/test-job.js`, `const Job = require("../src/models/Job.js")` is currently commented out.
+- `csvImport.worker.js` currently logs received BullMQ jobs (`queueJob.id` and `queueJob.data`) and completion events.
+- See `taskforge-learning/PWQ.txt` for Producer–Queue–Worker notes and how BullMQ queue jobs (`queueJob`) map to MongoDB `Job` documents.

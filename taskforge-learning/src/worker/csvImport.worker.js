@@ -16,7 +16,7 @@ A BullMQ Worker:
 const { Worker } = require("bullmq");
 
 const connection = require("../config/redis.js");
-const Job = require("../models/job.js");
+const Job = require("../models/Job.js");
 
 const worker = new Worker(
     "csv-import-queue",

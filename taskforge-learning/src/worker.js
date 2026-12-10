@@ -2,7 +2,7 @@ require("dotenv").config();
 
 require("./worker/csvImport.worker.js");
 
-console.log("taskforge workser has started")
+console.log("taskforge worker has started")
 
 /**
 1. Producer - csvImportQueue.add() submitted a job.
