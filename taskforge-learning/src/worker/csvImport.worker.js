@@ -14,6 +14,7 @@ A BullMQ Worker:
  */
 
 const { Worker } = require("bullmq");
+const mongoose = require("mongoose");
 
 const connection = require("../config/redis.js");
 const Job = require("../models/Job.js");
@@ -31,12 +32,34 @@ const worker = new Worker(
     async (queueJob) => {
         console.log("Received job:", queueJob.id);
         console.log("Job data:", queueJob.data);
+
+        const jobId = queueJob.data.jobId;
+        if (!jobId) {
+            throw new Error(`Invalid or missing MongoDB jobId: ${jobId}`);
+        }
+
+        const dbJob = await Job.findById(jobId);
+        if (!dbJob) {
+            throw new Error(`Job not found in MongoDB for jobId: ${jobId}`);
+        }
+
+        dbJob.status = "PROCESSING";
+        await dbJob.save();
+
+        console.log("Database job:", dbJob);
+        return dbJob;
     },
     {
         connection
     }
 );
+
 worker.on("completed", (job) => {
     console.log("Job completed:", job.id);
 });
+
+worker.on("failed", (job, err) => {
+    console.error(`Job failed (${job?.id}):`, err.message);
+});
+
 module.exports = worker;

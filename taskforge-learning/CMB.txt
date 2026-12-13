@@ -1,0 +1,151 @@
+================================================================================
+CMB: CONNECTING MONGODB & BULLMQ (Integration Notes)
+================================================================================
+
+1. OVERVIEW & WHY ONLY THE ID IS QUEUED
+--------------------------------------------------------------------------------
+  Client Request (POST /jobs):
+
+    {
+      "type": "CSV_IMPORT",
+      "payload": {
+        "filePath": "/uploads/users.csv"
+      }
+    }
+
+  When MongoDB creates the document, it generates an `_id`:
+
+    {
+      _id: "MONGO_123",
+      type: "CSV_IMPORT",
+      status: "QUEUED",
+      payload: {
+        filePath: "/uploads/users.csv"
+      }
+    }
+
+  Instead of putting the entire document into Redis/BullMQ, we enqueue only the
+  MongoDB ID:
+
+    {
+      jobId: "MONGO_123"
+    }
+
+  Why only the ID?
+  - Keeps Redis payloads small.
+  - Keeps MongoDB as the single source of truth for job state, status, and data.
+  - Lets the worker fetch the latest document from MongoDB when processing
+    begins.
+
+
+2. STEP 1: CREATING & ENQUEUING THE JOB (`src/service/jobService.js`)
+--------------------------------------------------------------------------------
+  Previously, `createJob` only created the MongoDB document:
+
+    async function createJob({ type, payload }) {
+        const job = await Job.create({
+            type,
+            payload
+        });
+
+        return job;
+    }
+
+  Now it persists the job in MongoDB and submits its stringified `_id` to
+  `csvImportQueue`:
+
+    async function createJob({ type, payload }) {
+        const job = await Job.create({
+            type,
+            payload
+        });
+
+        // Submit the MongoDB _id to BullMQ
+        await csvImportQueue.add("csv-import", {
+            jobId: job._id.toString()
+        });
+
+        return job;
+    }
+
+
+3. STEP 2: CONNECTING THE WORKER TO MONGODB (`src/worker.js`)
+--------------------------------------------------------------------------------
+  `src/worker.js` runs in a separate Node.js process from `src/server.js`.
+  Because it is a separate process, it must establish its own Mongoose
+  connection before processing jobs—otherwise `Job.findById(...)` will buffer
+  until Mongoose times out after 10000ms.
+
+  Startup flow in `src/worker.js`:
+    1. Load environment variables from `../.env` via `dotenv`.
+    2. Call `await connectDB()` (`src/config/db.js`).
+    3. Load `./worker/csvImport.worker.js` and await `worker.waitUntilReady()`.
+
+
+4. STEP 3: LOOKING UP & UPDATING THE JOB (`src/worker/csvImport.worker.js`)
+--------------------------------------------------------------------------------
+  Inside the BullMQ processor callback:
+    1. Read `queueJob.data.jobId` and throw if missing.
+    2. Retrieve the document via `await Job.findById(jobId)` and throw if not
+       found.
+    3. Update status from `"QUEUED"` to `"PROCESSING"` and persist with `save()`.
+    4. Handle both `"completed"` and `"failed"` worker events for visibility.
+
+    async (queueJob) => {
+        console.log("Received job:", queueJob.id);
+        console.log("Job data:", queueJob.data);
+
+        const jobId = queueJob.data.jobId;
+        if (!jobId) {
+            throw new Error(`Invalid or missing MongoDB jobId: ${jobId}`);
+        }
+
+        const dbJob = await Job.findById(jobId);
+        if (!dbJob) {
+            throw new Error(`Job not found in MongoDB for jobId: ${jobId}`);
+        }
+
+        dbJob.status = "PROCESSING";
+        await dbJob.save();
+
+        console.log("Database job:", dbJob);
+        return dbJob;
+    }
+
+
+5. END-TO-END FLOW & HOW TO TEST
+--------------------------------------------------------------------------------
+  Flow:
+    POST /jobs
+      ---> jobController.createJob()
+      ---> jobService.createJob()
+             ├── Job.create(...)              (MongoDB: status = "QUEUED")
+             └── csvImportQueue.add({ jobId }) (Redis / BullMQ)
+      ---> csvImport.worker.js
+             ├── Job.findById(jobId)          (MongoDB lookup)
+             └── dbJob.status = "PROCESSING"  (MongoDB update)
+
+  To test locally (from `taskforge-learning/`):
+    1. Terminal 1 — Start API server:
+         npm run dev
+
+    2. Terminal 2 — Start BullMQ worker:
+         node src/worker.js
+
+    3. Terminal 3 — Create a job:
+         curl -X POST http://localhost:3000/jobs \
+           -H "Content-Type: application/json" \
+           -d '{
+             "type": "CSV_IMPORT",
+             "payload": {
+               "filePath": "/uploads/users.csv"
+             }
+           }'
+
+  Expected worker output:
+    mongodb connected
+    taskforge worker has started
+    Received job: 15
+    Job data: { jobId: '6b1e8f5f53b6c678c681c001' }
+    Database job: { ..., status: 'PROCESSING', ... }
+    Job completed: 15

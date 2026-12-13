@@ -1,8 +1,23 @@
-require("dotenv").config();
+const path = require("path");
+require("dotenv").config({
+    path: path.resolve(__dirname, "../.env")
+});
 
-require("./worker/csvImport.worker.js");
+const connectDB = require("./config/db.js");
 
-console.log("taskforge worker has started")
+async function startWorker() {
+    await connectDB();
+
+    const worker = require("./worker/csvImport.worker.js");
+    await worker.waitUntilReady();
+
+    console.log("taskforge worker has started");
+}
+
+startWorker().catch((err) => {
+    console.error("Worker setup failed:", err);
+    process.exit(1);
+});
 
 /**
 1. Producer - csvImportQueue.add() submitted a job.
