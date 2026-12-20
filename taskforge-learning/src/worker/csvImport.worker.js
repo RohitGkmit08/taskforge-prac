@@ -25,6 +25,8 @@ const connection = require("../config/redis.js");
 const Job = require("../models/Job.js");
 const { validateAndTransformRecord } = require("../validator/csvValidator.js");
 
+const {createBatches} = require("../utils/createBatches.js");
+
 const worker = new Worker(
     "csv-import-queue",
 
@@ -123,6 +125,14 @@ const worker = new Worker(
                     })
                     .on("error", reject);
             });
+
+            // Create batches from valid records.
+            const batchSize = 2;
+
+            const batches = createBatches(validRecords, batchSize);
+
+            console.log("Total batches:", batches.length);
+            console.log("Batches:", batches);
 
             // Update the Database Job after successful CSV parsing.
             dbJob.status = "COMPLETED";
