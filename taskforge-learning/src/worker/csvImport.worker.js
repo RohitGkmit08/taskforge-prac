@@ -23,6 +23,7 @@ const { Worker } = require("bullmq");
 
 const connection = require("../config/redis.js");
 const Job = require("../models/Job.js");
+const { validateAndTransformRecord } = require("../validator/csvValidator.js");
 
 const worker = new Worker(
     "csv-import-queue",
@@ -92,7 +93,8 @@ const worker = new Worker(
             throw err;
         }
 
-        const rows = [];
+        const validRecords = [];
+        const inValidRecords = [];
 
         try {
             // Read the CSV file and parse its contents.
@@ -100,9 +102,20 @@ const worker = new Worker(
                 fs.createReadStream(filePath)
                     .on("error", reject)
                     .pipe(csv())
-                    .on("data", (row) => {
-                        rows.push(row);
-                        console.log("Parsed row:", row);
+                    .on("data",(row) => {
+                        const result = validateAndTransformRecord(row);
+
+                        if(result.valid){
+                            validRecords.push(result.data);
+                            console.log("valid records:",  result.data);
+                        }else{
+                            inValidRecords.push({
+                                row,
+                                error: result.error
+                            });
+
+                            console.log("invalid records:", result.error)
+                        }
                     })
                     .on("end", () => {
                         console.log("CSV parsing completed");
@@ -115,8 +128,11 @@ const worker = new Worker(
             dbJob.status = "COMPLETED";
             dbJob.progress = 100;
             dbJob.result = {
-                rowCount: rows.length,
-                rows
+                totalRecords: validRecords.length + inValidRecords.length,
+                validRecords: validRecords.length,
+                invalidRecords: inValidRecords.length,
+                records: validRecords,
+                errors: inValidRecords
             };
             dbJob.error = null;
 
@@ -143,7 +159,11 @@ const worker = new Worker(
 
 // Fired when a BullMQ Queue Job completes successfully.
 worker.on("completed", (queueJob, result) => {
-    console.log(`Job ${queueJob.id} completed (${result.rowCount} rows)`);
+    console.log(
+        `Job ${queueJob.id} completed. ` +
+        `Valid: ${result.validRecords}, ` +
+        `Invalid: ${result.invalidRecords}`
+    );
 });
 
 // Fired when a BullMQ Queue Job fails.
