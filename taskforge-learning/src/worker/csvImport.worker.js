@@ -25,7 +25,10 @@ const connection = require("../config/redis.js");
 const Job = require("../models/Job.js");
 const { validateAndTransformRecord } = require("../validator/csvValidator.js");
 
-const {createBatches} = require("../utils/createBatches.js");
+const { createBatches } = require("../utils/createBatches.js");
+
+const ImportedRecord = require("../models/ImportedRecord.js");
+
 
 const worker = new Worker(
     "csv-import-queue",
@@ -70,20 +73,16 @@ const worker = new Worker(
 
             throw err;
             /**
-            this error is important.It tells JavaScript that the current operation has failed.
-            The error propagates out of the Worker processor, allowing BullMQ to recognise that the Queue Job failed.
-            If retries are configured, BullMQ may attempt the job again 
+             * This error is important. It tells JavaScript that the current operation has failed.
+             * The error propagates out of the Worker processor, allowing BullMQ to recognise that the Queue Job failed.
+             * If retries are configured, BullMQ may attempt the job again.
              */
-            
         }
 
         const projectRoot = path.resolve(__dirname, "../..");
         const filePath = path.resolve(projectRoot, requestedFilePath);
 
-        if (
-            filePath !== projectRoot &&
-            !filePath.startsWith(projectRoot + path.sep)
-        ) {
+        if (filePath !== projectRoot && !filePath.startsWith(projectRoot + path.sep)) {
             const err = new Error(
                 `Invalid filePath outside project directory: ${requestedFilePath}`
             );
@@ -95,28 +94,29 @@ const worker = new Worker(
             throw err;
         }
 
-        const validRecords = [];
-        const inValidRecords = [];
-
         try {
+            // Declare arrays to store valid and invalid records.
+            const validRecords = [];
+            const invalidRecords = [];
+
             // Read the CSV file and parse its contents.
             await new Promise((resolve, reject) => {
                 fs.createReadStream(filePath)
                     .on("error", reject)
                     .pipe(csv())
-                    .on("data",(row) => {
+                    .on("data", (row) => {
                         const result = validateAndTransformRecord(row);
 
-                        if(result.valid){
+                        if (result.valid) {
                             validRecords.push(result.data);
-                            console.log("valid records:",  result.data);
-                        }else{
-                            inValidRecords.push({
+                            console.log("valid records:", result.data);
+                        } else {
+                            invalidRecords.push({
                                 row,
                                 error: result.error
                             });
 
-                            console.log("invalid records:", result.error)
+                            console.log("invalid records:", result.error);
                         }
                     })
                     .on("end", () => {
@@ -126,23 +126,95 @@ const worker = new Worker(
                     .on("error", reject);
             });
 
-            // Create batches from valid records.
-            const batchSize = 2;
+            // Read the saved checkpoint after CSV parsing is complete.
+            const startIndex = dbJob.checkpoint || 0;
 
-            const batches = createBatches(validRecords, batchSize);
+            // Make sure the saved checkpoint is within the valid record count.
+            if (startIndex > validRecords.length) {
+                throw new Error(
+                    `Checkpoint ${startIndex} exceeds valid record count ${validRecords.length}`
+                );
+            }
+
+            // Create a new array containing only records after the checkpoint.
+            const remainingRecords = [];
+
+            for (let i = startIndex; i < validRecords.length; i++) {
+                remainingRecords.push(validRecords[i]);
+            }
+
+            console.log("Saved checkpoint:", startIndex);
+            console.log("Records remaining:", remainingRecords.length);
+
+            // Create batches from the remaining valid records.
+            const batchSize = 1;
+            const batches = createBatches(remainingRecords, batchSize);
 
             console.log("Total batches:", batches.length);
             console.log("Batches:", batches);
 
+            let completedRecords = startIndex;
+            const totalRecords = validRecords.length;
+            const checkpointInterval = 2500;
+
+            // Calculate the next checkpoint milestone.
+            let nextCheckpoint =
+                (Math.floor(startIndex / checkpointInterval) + 1) *
+                checkpointInterval;
+
+            for (const batch of batches) {
+                const recordsToInsert = batch.map((record) => ({
+                    ...record,
+                    jobId: dbJob._id
+                }));
+
+                await ImportedRecord.insertMany(recordsToInsert);
+
+                // We use await so the Worker waits for the insertion to finish before moving to the next batch.
+
+                completedRecords += batch.length;
+
+                // Update progress using the total records completed across all attempts.
+                dbJob.progress = Math.round(
+                    (completedRecords / totalRecords) * 100
+                );
+
+                /**
+                 * When completedRecords reaches the next checkpoint milestone,
+                 * or when all records have been inserted, update the checkpoint.
+                 */
+
+                if (
+                    completedRecords >= nextCheckpoint ||
+                    completedRecords === totalRecords
+                ) {
+                    dbJob.checkpoint = completedRecords;
+
+                    // Move to the next checkpoint milestone.
+                    while (nextCheckpoint <= completedRecords) {
+                        nextCheckpoint += checkpointInterval;
+                    }
+                }
+
+                await dbJob.save();
+
+                console.log(
+                    `Inserted records: ${completedRecords}/${totalRecords}. ` +
+                    `Checkpoint: ${dbJob.checkpoint}. ` +
+                    `Progress: ${dbJob.progress}%`
+                );
+            }
+
             // Update the Database Job after successful CSV parsing.
             dbJob.status = "COMPLETED";
             dbJob.progress = 100;
+            dbJob.checkpoint = totalRecords;
             dbJob.result = {
-                totalRecords: validRecords.length + inValidRecords.length,
+                totalRecords: validRecords.length + invalidRecords.length,
                 validRecords: validRecords.length,
-                invalidRecords: inValidRecords.length,
+                invalidRecords: invalidRecords.length,
                 records: validRecords,
-                errors: inValidRecords
+                errors: invalidRecords
             };
             dbJob.error = null;
 

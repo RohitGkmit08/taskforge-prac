@@ -50,6 +50,17 @@ const jobSchema = new mongoose.Schema({
     error: {
         type: String,
         default: null
+    },
+    progess: {
+        type: Number,
+        default:0,
+        min:0,
+        max: 100
+    },
+    checkpoint: {
+        type: Number,
+        default: 0,
+        min: 0
     }
 }, {
     timestamps: true
