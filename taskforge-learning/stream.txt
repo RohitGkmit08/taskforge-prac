@@ -1,0 +1,35 @@
+1. What is a Node.js stream?
+A stream is an abstraction for handling data progressively rather than requiring the entire dataset to be available at once.
+
+- Node.js has four fundamental stream types:
+Stream	Purpose
+Readable	Read data
+Writable	Write data
+Duplex	Read and write data
+Transform	Read, modify and output data
+For our current task, we need a Readable Stream.
+
+- Node.js provides it through the fs module:
+const fs = require("fs");
+const readableStream = fs.createReadStream("users.csv");
+
+- createReadStream() creates a stream that reads the file progressively.
+- It does not immediately load the entire file into memory.
+
+2. Connecting it to taskforge
+Eventual pipeline would look like - 
+
+Worker
+  |
+  v
+createReadStream()
+  |
+  v
+CSV file
+  |
+  v
+CSV parser
+  |
+  v
+Individual records
+

@@ -15,4 +15,8 @@ async function createJob({type, payload}){
 }
 
 
-module.exports = {createJob};
+async function getJobById(jobId){
+    return Job.findById(jobId);
+}
+
+module.exports = {createJob, getJobById};

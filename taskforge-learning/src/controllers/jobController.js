@@ -51,4 +51,27 @@ async function createJob(req, res){
  */
 
 
-module.exports = {createJob}
+async function getJobById(req, res){
+    const {id} = req.params;
+
+    try {
+        const job = await jobService.getJobById(id);
+        if (!job) {
+            return res.status(404).json({
+                message: "Job not found"
+            });
+        }
+        return res.status(200).json({ job });
+    } catch (err) {
+        if (err.name === "CastError") {
+            return res.status(400).json({
+                message: "Invalid job id"
+            });
+        }
+        return res.status(500).json({
+            message: "Failed to fetch job"
+        });
+    }
+}
+
+module.exports = {createJob, getJobById}
