@@ -10,6 +10,12 @@ async function createJob({type, payload}){
     // Submit the MongoDb_Id to BullMq
     await csvImportQueue.add("csv-import", {
         jobId: job._id.toString()
+    },{
+         attempts: 3, //BullMQ allows up to 3 processing attempts in total.
+         backoff: {
+            type: "fixed", // Uses a fixed retry delay.
+             delay: 2000   // Waits 2 seconds before retrying.
+         }
     })
     return job;
 }
