@@ -46,54 +46,52 @@ const worker = new Worker(
         console.log("Received job:", queueJob.id);
         console.log("Job data:", queueJob.data);
 
-        const jobId = queueJob.data.jobId;
-
-        if (!jobId || !/^[0-9a-fA-F]{24}$/.test(jobId)) {
-            throw new Error(`Invalid or missing MongoDB jobId: ${jobId}`);
-        }
-
-        const dbJob = await Job.findById(jobId);
-
-        if (!dbJob) {
-            throw new Error(`Job not found in MongoDB for jobId: ${jobId}`);
-        }
-
-        dbJob.status = "PROCESSING";
-        dbJob.attempts += 1;
-        await dbJob.save();
-
-        const requestedFilePath = dbJob.payload && dbJob.payload.filePath;
-
-        if (!requestedFilePath || typeof requestedFilePath !== "string") {
-            const err = new Error("Missing or invalid payload.filePath");
-
-            dbJob.status = "FAILED";
-            dbJob.error = err.message;
-            await dbJob.save();
-
-            throw err;
-        }
-
-        const projectRoot = path.resolve(__dirname, "../..");
-        const filePath = path.resolve(projectRoot, requestedFilePath);
-
-        // Prevent access to paths outside the project directory.
-        if (
-            filePath !== projectRoot &&
-            !filePath.startsWith(projectRoot + path.sep)
-        ) {
-            const err = new Error(
-                `Invalid filePath outside project directory: ${requestedFilePath}`
-            );
-
-            dbJob.status = "FAILED";
-            dbJob.error = err.message;
-            await dbJob.save();
-
-            throw err;
-        }
+        // Keep the Database Job reference accessible to the catch block.
+        // It remains null if validation or MongoDB lookup fails.
+        let dbJob = null;
 
         try {
+            // Extract and validate the MongoDB Database Job ID.
+            const jobId = queueJob.data.jobId;
+
+            if (!jobId || !/^[0-9a-fA-F]{24}$/.test(jobId)) {
+                throw new Error(`Invalid or missing MongoDB jobId: ${jobId}`);
+            }
+
+            // Fetch the Database Job from MongoDB.
+            dbJob = await Job.findById(jobId);
+
+            if (!dbJob) {
+                throw new Error(`Job not found in MongoDB for jobId: ${jobId}`);
+            }
+
+            // Mark the Database Job as PROCESSING.
+            dbJob.status = "PROCESSING";
+            dbJob.attempts += 1;
+
+            await dbJob.save();
+
+            // Validate the requested CSV file path.
+            const requestedFilePath =
+                dbJob.payload && dbJob.payload.filePath;
+
+            if (!requestedFilePath || typeof requestedFilePath !== "string") {
+                throw new Error("Missing or invalid payload.filePath");
+            }
+
+            const projectRoot = path.resolve(__dirname, "../..");
+            const filePath = path.resolve(projectRoot, requestedFilePath);
+
+            // Prevent access to paths outside the project directory.
+            if (
+                filePath !== projectRoot &&
+                !filePath.startsWith(projectRoot + path.sep)
+            ) {
+                throw new Error(
+                    `Invalid filePath outside project directory: ${requestedFilePath}`
+                );
+            }
+
             // Store valid and invalid CSV records separately.
             const validRecords = [];
             const invalidRecords = [];
@@ -253,16 +251,21 @@ const worker = new Worker(
              *
              * Otherwise, mark it QUEUED for another attempt.
              */
-            const maxAttempts =
-                (queueJob.opts && queueJob.opts.attempts) || 1;
 
-            dbJob.status =
-                dbJob.attempts >= maxAttempts ? "FAILED" : "QUEUED";
+            // A Database Job may not exist if ID validation or lookup failed.
+            if (dbJob) {
+                const maxAttempts =
+                    (queueJob.opts && queueJob.opts.attempts) || 1;
 
-            dbJob.error = error.message;
+                dbJob.status =
+                    dbJob.attempts >= maxAttempts ? "FAILED" : "QUEUED";
 
-            await dbJob.save();
+                dbJob.error = error.message;
 
+                await dbJob.save();
+            }
+
+            // Rethrow so BullMQ can manage retries.
             throw error;
         }
     },
