@@ -270,7 +270,8 @@ const worker = new Worker(
         }
     },
     {
-        connection
+        connection,
+        concurrency: 2
     }
 );
 
