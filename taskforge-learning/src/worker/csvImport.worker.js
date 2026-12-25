@@ -29,6 +29,7 @@ const Job = require("../models/Job.js");
 const { validateAndTransformRecord } = require("../validator/csvValidator.js");
 const { createBatches } = require("../utils/createBatches.js");
 const ImportedRecord = require("../models/ImportedRecord.js");
+const ImportError = require("../models/ImportError.js");
 
 const worker = new Worker(
     "csv-import-queue",
@@ -96,19 +97,24 @@ const worker = new Worker(
             const validRecords = [];
             const invalidRecords = [];
 
+            let rowNumber = 1; // CSV header is record 1
+
             // Read the CSV file and validate each record.
             await new Promise((resolve, reject) => {
                 fs.createReadStream(filePath)
                     .on("error", reject)
                     .pipe(csv())
                     .on("data", (row) => {
+                        rowNumber++;
+
                         const result = validateAndTransformRecord(row);
 
                         if (result.valid) {
                             validRecords.push(result.data);
                         } else {
                             invalidRecords.push({
-                                row,
+                                rowNumber,
+                                originalData: row,
                                 error: result.error
                             });
                         }
@@ -119,6 +125,33 @@ const worker = new Worker(
                     })
                     .on("error", reject);
             });
+
+            // Persist invalid CSV records in MongoDB.
+            if (invalidRecords.length > 0) {
+                await ImportError.bulkWrite(
+                    invalidRecords.map((record) => ({
+                        updateOne: {
+                            filter: {
+                                jobId: dbJob._id,
+                                rowNumber: record.rowNumber
+                            },
+                            update: {
+                                $set: {
+                                    jobId: dbJob._id,
+                                    rowNumber: record.rowNumber,
+                                    originalData: record.originalData,
+                                    error: record.error
+                                }
+                            },
+                            upsert: true
+                        }
+                    }))
+                );
+            }
+
+            console.log(
+                `Persisted ${invalidRecords.length} invalid CSV records`
+            );
 
             // Read the last successfully saved checkpoint.
             const startIndex = dbJob.checkpoint || 0;
