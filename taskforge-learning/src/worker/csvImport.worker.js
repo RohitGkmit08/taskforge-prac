@@ -231,9 +231,7 @@ const worker = new Worker(
             dbJob.result = {
                 totalRecords: validRecords.length + invalidRecords.length,
                 validRecords: validRecords.length,
-                invalidRecords: invalidRecords.length,
-                records: validRecords,
-                errors: invalidRecords
+                invalidRecords: invalidRecords.length
             };
 
             dbJob.error = null;
