@@ -101,6 +101,17 @@ const STALLED_WORKER_PATH = path.join(
     "helpers",
     "stalled-worker.js"
 );
+const WORKER_RUNNER_PATH = path.resolve(
+    PROJECT_ROOT,
+    "src",
+    "worker",
+    "workerRunner.js"
+);
+const GRACEFUL_PRELOAD_PATH = path.join(
+    __dirname,
+    "helpers",
+    "graceful-shutdown-preload.js"
+);
 
 function waitForChildMessage(child, expectedType, timeoutMs = 30000) {
     return new Promise((resolve, reject) => {
@@ -257,6 +268,7 @@ async function run() {
 
     let workerAProcess = null;
     let workerBProcess = null;
+    let gracefulWorkerProcess = null;
     let mainWorkerClosed = false;
 
     const globalTimer = setTimeout(() => {
@@ -663,6 +675,176 @@ async function run() {
         await stopChildWorker(workerB.child, workerB.exitPromise);
 
         workerBProcess = null;
+
+        // -----------------------------------------------------------------
+        // Test F: Graceful worker shutdown on SIGTERM (workerRunner.js)
+        // -----------------------------------------------------------------
+        await cleanTestState();
+        signal.throwIfAborted();
+
+        console.log("\n[Test F] Starting graceful worker shutdown test...");
+
+        await generateLargeCsvFile(RETRY_CSV_ABS_PATH, 1002);
+
+        const gracefulDbJob = await Job.create({
+            type: "CSV_IMPORT",
+            payload: {
+                filePath: RETRY_CSV_REL_PATH
+            }
+        });
+
+        const gracefulBullJobId =
+            `bson-test-graceful-${Date.now()}-${gracefulDbJob._id}`;
+
+        const gracefulChild = fork(WORKER_RUNNER_PATH, [], {
+            execArgv: ["-r", GRACEFUL_PRELOAD_PATH],
+            env: {
+                ...process.env,
+                TARGET_MONGO_JOB_ID: String(gracefulDbJob._id)
+            },
+            stdio: ["ignore", "pipe", "pipe", "ipc"]
+        });
+
+        const gracefulExitPromise = new Promise((resolve) => {
+            gracefulChild.once("exit", (code, sig) => {
+                resolve({ code, signal: sig });
+            });
+        });
+
+        gracefulWorkerProcess = {
+            child: gracefulChild,
+            exitPromise: gracefulExitPromise
+        };
+
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                cleanup();
+                reject(new Error("Timed out waiting for workerRunner.js ready output"));
+            }, 30000);
+
+            let stdoutBuf = "";
+            let stderrBuf = "";
+
+            function onStdout(chunk) {
+                const text = chunk.toString();
+                process.stdout.write(text);
+                stdoutBuf += text;
+                if (stdoutBuf.includes("TaskForge worker is ready")) {
+                    cleanup();
+                    resolve();
+                }
+            }
+
+            function onStderr(chunk) {
+                const text = chunk.toString();
+                process.stderr.write(text);
+                stderrBuf += text;
+            }
+
+            function onExit(code, sig) {
+                cleanup();
+                reject(
+                    new Error(
+                        `workerRunner.js exited before ready: code=${code}, signal=${sig}, stderr=${stderrBuf}`
+                    )
+                );
+            }
+
+            function cleanup() {
+                clearTimeout(timer);
+                gracefulChild.stdout.off("data", onStdout);
+                gracefulChild.stderr.off("data", onStderr);
+                gracefulChild.off("exit", onExit);
+            }
+
+            gracefulChild.stdout.on("data", onStdout);
+            gracefulChild.stderr.on("data", onStderr);
+            gracefulChild.on("exit", onExit);
+        });
+
+        // Pipe remaining child output for visibility
+        gracefulChild.stdout.on("data", (chunk) => process.stdout.write(chunk));
+        gracefulChild.stderr.on("data", (chunk) => process.stderr.write(chunk));
+
+        signal.throwIfAborted();
+
+        const gracefulCompletionPromise = waitForJobCompletion(
+            queueEvents,
+            gracefulBullJobId,
+            60000,
+            signal,
+            csvImportQueue
+        );
+
+        await csvImportQueue.add(
+            "csv-import",
+            {
+                jobId: gracefulDbJob._id.toString()
+            },
+            {
+                jobId: gracefulBullJobId,
+                attempts: 1
+            }
+        );
+
+        const gracefulBatchMsg = await waitForChildMessage(
+            gracefulChild,
+            "batch-persisted",
+            30000
+        );
+        assert.strictEqual(gracefulBatchMsg.count, 500);
+        console.log("[Test F] workerRunner.js persisted batch 1; sending SIGTERM...");
+
+        gracefulChild.kill("SIGTERM");
+
+        const [gracefulExitResult] = await Promise.all([
+            gracefulExitPromise,
+            gracefulCompletionPromise
+        ]);
+        gracefulWorkerProcess = null;
+
+        assert.strictEqual(
+            gracefulExitResult.code,
+            0,
+            `Expected workerRunner.js to exit with code 0, got code=${gracefulExitResult.code}, signal=${gracefulExitResult.signal}`
+        );
+        assert.strictEqual(gracefulExitResult.signal, null);
+
+        const gracefulRecoveredJob = await Job.findById(gracefulDbJob._id);
+        assert.ok(gracefulRecoveredJob);
+        assert.strictEqual(gracefulRecoveredJob.status, "COMPLETED");
+        assert.strictEqual(gracefulRecoveredJob.progress, 100);
+        assert.strictEqual(gracefulRecoveredJob.checkpoint, 1002);
+        assert.strictEqual(gracefulRecoveredJob.attempts, 1);
+        assert.strictEqual(gracefulRecoveredJob.error, null);
+        assert.deepStrictEqual(gracefulRecoveredJob.result, {
+            totalRecords: 1002,
+            validRecords: 1002,
+            invalidRecords: 0
+        });
+
+        const gracefulRecordCount = await ImportedRecord.countDocuments({
+            jobId: gracefulDbJob._id
+        });
+        assert.strictEqual(gracefulRecordCount, 1002);
+
+        const gracefulDistinctIds = await ImportedRecord.distinct("id", {
+            jobId: gracefulDbJob._id
+        });
+        assert.strictEqual(gracefulDistinctIds.length, 1002);
+
+        const gracefulErrorCount = await ImportError.countDocuments({
+            jobId: gracefulDbJob._id
+        });
+        assert.strictEqual(gracefulErrorCount, 0);
+
+        console.log(
+            `[PASS] Test F: exitCode=${gracefulExitResult.code}, ` +
+            `status=${gracefulRecoveredJob.status}, ` +
+            `checkpoint=${gracefulRecoveredJob.checkpoint}, ` +
+            `records=${gracefulRecordCount}, ` +
+            `distinctIds=${gracefulDistinctIds.length}`
+        );
     }
 
     try {
@@ -698,6 +880,18 @@ async function run() {
                 workerBProcess.child,
                 workerBProcess.exitPromise
             ).catch(() => {});
+        }
+
+        if (gracefulWorkerProcess) {
+            try {
+                if (
+                    gracefulWorkerProcess.child.exitCode === null &&
+                    gracefulWorkerProcess.child.signalCode === null
+                ) {
+                    gracefulWorkerProcess.child.kill("SIGKILL");
+                    await gracefulWorkerProcess.exitPromise;
+                }
+            } catch (_) {}
         }
 
         const forceClose = signal.aborted;
