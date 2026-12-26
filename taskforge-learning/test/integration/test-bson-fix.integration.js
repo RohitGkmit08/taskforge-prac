@@ -19,14 +19,14 @@ process.env.REDIS_PORT = TEST_REDIS_PORT;
 const mongoose = require("mongoose");
 const { QueueEvents } = require("bullmq");
 
-const Job = require("../src/models/Job");
-const ImportedRecord = require("../src/models/ImportedRecord");
-const ImportError = require("../src/models/ImportError");
-const csvImportQueue = require("../src/queues/csvImport.queue");
-const connection = require("../src/config/redis");
-const { createCsvImportWorker } = require("../src/workers/csvImport.worker");
+const Job = require("../../src/models/Job");
+const ImportedRecord = require("../../src/models/ImportedRecord");
+const ImportError = require("../../src/models/ImportError");
+const csvImportQueue = require("../../src/queues/csvImport.queue");
+const connection = require("../../src/config/redis");
+const { createCsvImportWorker } = require("../../src/workers/csvImport.worker");
 
-const PROJECT_ROOT = path.resolve(__dirname, "..");
+const PROJECT_ROOT = path.resolve(__dirname, "../..");
 const LARGE_CSV_ABS_PATH = path.join(__dirname, "tmp-250k-bson-test.csv");
 const LARGE_CSV_REL_PATH = path.relative(PROJECT_ROOT, LARGE_CSV_ABS_PATH);
 const RETRY_CSV_ABS_PATH = path.join(__dirname, "tmp-retry-test.csv");
@@ -96,8 +96,9 @@ function waitForJobCompletion(
     });
 }
 
-const STALLED_WORKER_PATH = path.join(
+const STALLED_WORKER_PATH = path.resolve(
     __dirname,
+    "..",
     "helpers",
     "stalled-worker.js"
 );
@@ -107,8 +108,9 @@ const WORKER_RUNNER_PATH = path.resolve(
     "workers",
     "workerRunner.js"
 );
-const GRACEFUL_PRELOAD_PATH = path.join(
+const GRACEFUL_PRELOAD_PATH = path.resolve(
     __dirname,
+    "..",
     "helpers",
     "graceful-shutdown-preload.js"
 );

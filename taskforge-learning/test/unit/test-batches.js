@@ -1,4 +1,4 @@
-const {createBatches} = require("../src/utils/createBatches");
+const {createBatches} = require("../../src/utils/createBatches");
 
 const records = [1, 2, 3, 4, 5, 6, 7];
 
