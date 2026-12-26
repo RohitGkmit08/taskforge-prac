@@ -12,6 +12,40 @@ app.get("/", (req, res) => {
 
 app.use("/jobs", jobRoutes);
 
+// 404 handler for unmatched routes.
+app.use((req, res) => {
+    return res.status(404).json({
+        message: "Route not found"
+    });
+});
+
+// Centralized Express error-handling middleware.
+app.use((err, req, res, next) => {
+    if (res.headersSent) {
+        return next(err);
+    }
+
+    if (err.type === "entity.parse.failed") {
+        return res.status(400).json({
+            message: "Invalid JSON payload"
+        });
+    }
+
+    console.error("Unhandled request error:", err);
+
+    const status =
+        Number.isInteger(err.status) && err.status >= 400 && err.status < 500
+            ? err.status
+            : 500;
+
+    const message =
+        status < 500 && err.message
+            ? err.message
+            : "Internal server error";
+
+    return res.status(status).json({ message });
+});
+
 module.exports = app;
 
 /**
