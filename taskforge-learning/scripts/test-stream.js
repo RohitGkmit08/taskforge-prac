@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const filePath = path.resolve(__dirname, "../sample.csv");
+const filePath = path.resolve(__dirname, "../test/fixtures/sample.csv");
 const stream = fs.createReadStream(filePath, { 
     encoding: "utf8" , 
     highWaterMark:50

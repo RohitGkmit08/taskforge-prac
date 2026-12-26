@@ -294,7 +294,7 @@ async function run() {
 
         const smallDbJob = await Job.create({
             type: "CSV_IMPORT",
-            payload: { filePath: "sample.csv" }
+            payload: { filePath: "test/fixtures/sample.csv" }
         });
 
         const smallBullJobId = `bson-test-small-${Date.now()}-${smallDbJob._id}`;
