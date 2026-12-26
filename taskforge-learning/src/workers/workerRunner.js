@@ -33,7 +33,8 @@ async function startWorker() {
             return;
         }
 
-        const importedWorker = require("./csvImport.worker");
+        const { createCsvImportWorker } = require("./csvImport.worker");
+        const importedWorker = createCsvImportWorker();
         importedWorker.on("error", (error) => {
             console.error("Worker error:", error);
         });

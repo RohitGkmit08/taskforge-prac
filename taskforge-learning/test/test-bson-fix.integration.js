@@ -24,7 +24,7 @@ const ImportedRecord = require("../src/models/ImportedRecord");
 const ImportError = require("../src/models/ImportError");
 const csvImportQueue = require("../src/queues/csvImport.queue");
 const connection = require("../src/config/redis");
-const worker = require("../src/workers/csvImport.worker");
+const { createCsvImportWorker } = require("../src/workers/csvImport.worker");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 const LARGE_CSV_ABS_PATH = path.join(__dirname, "tmp-250k-bson-test.csv");
@@ -270,6 +270,7 @@ async function run() {
     let workerBProcess = null;
     let gracefulWorkerProcess = null;
     let mainWorkerClosed = false;
+    let worker = null;
 
     const globalTimer = setTimeout(() => {
         controller.abort(new Error(`Global integration test timeout (${GLOBAL_TIMEOUT_MS}ms) exceeded.`));
@@ -281,6 +282,7 @@ async function run() {
         await ImportedRecord.init();
         await ImportError.init();
         await Job.init();
+        worker = createCsvImportWorker();
         await worker.waitUntilReady();
         await queueEvents.waitUntilReady();
         signal.throwIfAborted();
@@ -896,7 +898,7 @@ async function run() {
 
         const forceClose = signal.aborted;
         await queueEvents.close().catch(() => {});
-        if (!mainWorkerClosed) {
+        if (!mainWorkerClosed && worker) {
             await worker.close(forceClose).catch(() => {});
         }
         await csvImportQueue.close().catch(() => {});
