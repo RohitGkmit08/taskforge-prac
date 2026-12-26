@@ -63,6 +63,8 @@ Test-specific fault injection and process coordination are kept in test files an
 - Imported records: `2`.
 - Invalid records: `2`.
 
+The checkpoint counts successfully processed valid records. Invalid rows are persisted separately in `ImportError` and are not included in the valid-record checkpoint.
+
 ### Test B — Large CSV Import and BSON Regression
 
 **Purpose:** Verify that importing a large CSV does not cause the MongoDB Job document to exceed the BSON document-size limit.
@@ -88,6 +90,8 @@ The test verifies that the Job document stores a compact summary rather than acc
 
 **Important:** MongoDB's BSON document-size limit is 16 MiB. The 1 KiB threshold used in this particular regression test is an application-specific assertion, not MongoDB's actual limit.
 
+**Memory limitation:** The worker currently parses the CSV into in-memory `validRecords` and `invalidRecords` arrays before persisting records in batches. Therefore, the batch size of 500 limits the size of each database write, but does not establish bounded memory usage during CSV parsing. The 250,000-record test demonstrates that this particular workload completes in the tested environment; it does not prove that arbitrarily large files can be processed with constant memory.
+
 ### Test C — Persistence Verification
 
 **Purpose:** Ensure that successful worker execution corresponds to the expected persisted MongoDB state.
@@ -103,16 +107,19 @@ It verifies:
 
 This helps detect cases where a worker reports completion but the expected application data was not persisted correctly.
 
+A record count verifies the number of documents associated with the import. It does not, by itself, prove that every individual document contains the correct values or that the exact expected set of IDs was persisted. The distinct-ID assertion in Test E provides an additional check for that recovery scenario.
+
 ### Test D — Retry After a Persisted Batch
 
 **Purpose:** Verify retry behavior when a worker encounters an error after successfully persisting a batch.
 
 **Execution:**
 1. Submit a CSV import containing 1,002 valid records.
-2. Allow the worker to persist its first batch.
-3. Inject a test-only failure after the first batch's database write succeeds.
+2. Allow the worker to persist its first batch of 500 records.
+3. Inject a test-only failure after the first batch's database write succeeds but before the checkpoint is advanced.
 4. BullMQ detects the processing failure and retries the job.
-5. The worker resumes processing using the checkpoint and idempotent persistence logic.
+5. On retry, the worker starts from the unchanged checkpoint and processes the first batch again.
+6. Idempotent persistence prevents the repeated records from creating duplicates. The worker then processes the remaining records.
 
 **Verified result:**
 - Attempts: `2`.
@@ -122,7 +129,9 @@ This helps detect cases where a worker reports completion but the expected appli
 - Duplicate records: `0`.
 - Import errors: `0`.
 
-This verifies that retrying after a partially completed import does not create duplicate records.
+This verifies that retrying after a database write succeeds but before checkpoint advancement does not create duplicate records.
+
+The test is important because database persistence and checkpoint advancement are separate operations. A successful database write does not guarantee that the checkpoint has already been updated.
 
 ### Test E — Worker Crash and BullMQ Stalled-Job Recovery
 
@@ -152,6 +161,8 @@ This test demonstrates an important distributed-processing property: a worker ca
 
 It also verifies why idempotent database writes are necessary when using BullMQ's recovery mechanisms.
 
+The test's stalled-job recovery scenario is distinct from an ordinary processor exception and its configured retry policy. The observed attempt count is specific to this test's BullMQ configuration and recovery path; it should not be interpreted as a universal rule that every stalled recovery increments attempts in exactly the same way under every configuration.
+
 ### Test F — Graceful Worker Shutdown
 
 **Purpose:** Verify that the production worker process can handle an operating-system termination signal without abandoning an active import.
@@ -164,9 +175,9 @@ Unlike Test E, this test does not simulate an abrupt crash. It sends an actual `
 3. Submit a CSV import containing 1,002 valid records.
 4. Wait until the first batch of 500 records has been persisted.
 5. Send `SIGTERM` to the worker process.
-6. The worker begins graceful shutdown and stops accepting new jobs.
-7. BullMQ waits for the active job to finish.
-8. The worker closes, followed by Redis and MongoDB connections.
+6. The worker runner receives the operating-system signal and initiates graceful shutdown.
+7. `worker.close()` stops the worker from fetching new jobs and waits for the active job to finish.
+8. After the active job finishes, the worker runner closes the Redis and MongoDB connections.
 
 **Verified result:**
 - SIGTERM received.
@@ -180,7 +191,9 @@ Unlike Test E, this test does not simulate an abrupt crash. It sends an actual `
 - Child process exit code: `0`.
 - Termination signal: `null`.
 
-This verifies that the worker can finish its active job before shutting down its resources.
+This verifies that the worker can finish its active job before shutting down its resources. The attempt count remains `1` because the active job completes during graceful shutdown and does not need to be recovered or retried.
+
+**Scope:** This test verifies SIGTERM while a job is actively processing. It does not, by itself, verify every shutdown edge case, such as a signal during startup, repeated termination signals, or shutdown when Redis or MongoDB is unavailable.
 
 ## 3. Important Reliability Behaviors
 
@@ -199,13 +212,17 @@ The selected policy is `SKIP`:
 
 Valid records are persisted in batches of 500 rather than being written individually.
 
-This reduces the number of database operations while allowing the worker to process large imports incrementally.
+This reduces the number of database operations while allowing the worker to process and persist records incrementally.
+
+However, database batching does not currently make CSV parsing memory-bounded because the worker retains parsed records in memory before persistence.
 
 ### Checkpointing
 
-The worker tracks successfully persisted records through the Job's checkpoint field.
+The worker tracks successfully persisted valid records through the Job's checkpoint field.
 
 The checkpoint allows a retried job to resume from its last recorded progress rather than blindly repeating the entire import.
+
+Checkpoint advancement and database persistence are separate operations. A crash can occur after records have been persisted but before the checkpoint is updated. This is why idempotent writes are required.
 
 ### Idempotent persistence
 
@@ -221,7 +238,7 @@ This is particularly important because BullMQ provides at-least-once processing 
 
 Two different failure scenarios are tested:
 
-- **Ordinary processing failure:** BullMQ retries a job after the processor throws an error.
+- **Ordinary processing failure:** BullMQ retries a job after the processor throws an error, subject to its retry configuration.
 - **Unexpected process termination:** BullMQ can detect a stalled job and recover it when another worker is available.
 
 These are separate mechanisms and are covered independently by Tests D and E.
@@ -232,9 +249,50 @@ The worker runner handles `SIGTERM` and `SIGINT` signals.
 
 During graceful shutdown, it closes the BullMQ worker before closing the shared Redis connection and MongoDB connection.
 
-This allows active jobs to finish before the worker process exits.
+The worker's `close()` operation stops it from fetching new jobs and waits for active jobs to finish. This allows active jobs to complete before the worker process shuts down its resources.
 
-## 4. Test Results
+## 4. What These Tests Establish
+
+The integration tests provide evidence for the following behaviors:
+
+| Property | Evidence | Scope |
+|---|---|---|
+| Data persistence | Tests A, B, C | Expected record counts and Job state are persisted in MongoDB. |
+| Compact Job metadata | Test B | The tested large import does not cause the Job document to grow with the imported record collection. |
+| Idempotent writes | Test D | Reprocessing an already-persisted batch does not create duplicate records for the tested identity. |
+| Retry behavior | Test D | A processor error after a successful database write can be recovered through retry. |
+| Stalled-job recovery | Test E | Another worker can recover a job after the original worker is forcibly terminated. |
+| Graceful shutdown | Test F | An active job can finish after the worker receives SIGTERM. |
+
+### Delivery semantics
+
+The implementation should be understood as an at-least-once processing system.
+
+A job may execute more than once, particularly after a worker crashes or loses its lock. Idempotent database writes protect against duplicate persistence for the same `{ jobId, id }` identity.
+
+These tests do not establish exactly-once execution or guarantee recovery from every possible failure scenario.
+
+## 5. Checkpointing vs. Database Persistence
+
+Database persistence and checkpoint advancement are separate operations.
+
+Consider a batch containing 500 records:
+
+1. The worker writes all 500 records to MongoDB.
+2. The database write succeeds.
+3. The worker crashes before updating the checkpoint.
+4. The checkpoint still indicates that zero valid records have been checkpointed.
+5. On recovery, the worker processes the same 500 records again.
+
+This creates a situation where records are persisted but the checkpoint does not reflect that persistence.
+
+TaskForge handles this through idempotent upserts using `{ jobId, id }`.
+
+The retry can safely process the same records without creating duplicate documents.
+
+**Important:** A checkpoint is a record of acknowledged processing progress. It is not, by itself, proof that all preceding records exist in the database.
+
+## 6. Test Results
 
 All six integration tests passed in the latest reported local test run.
 
@@ -260,24 +318,34 @@ All six integration tests passed in the latest reported local test run.
 
 These results describe one tested local environment and are not production performance benchmarks.
 
-## 5. Known Limitations and Untested Scenarios
+## 7. Known Limitations and Untested Scenarios
 
 Passing these integration tests does not establish complete production readiness.
 
 The following scenarios still require dedicated testing:
 
-- Bounded memory usage for arbitrarily large CSV files. The current worker parses the CSV into in-memory arrays, so the 250,000-record test does not prove bounded memory consumption.
-- Graceful shutdown while MongoDB or Redis is still initializing.
-- Graceful shutdown when Redis or MongoDB becomes unavailable.
-- Failure of `worker.close()` while a job is active.
-- Concurrent imports involving the same record identifiers or shared resources.
-- Multiple queued jobs when shutdown begins.
-- Production-scale performance under sustained load.
-- Recovery from corrupted, missing, or inaccessible input files.
+| Priority | Proposed test | What it would establish |
+|---|---|---|
+| High | Two workers competing for jobs | Correct job distribution and isolation |
+| High | Multiple queued jobs when SIGTERM is received | Shutdown behavior when additional work is waiting |
+| High | Redis unavailable during processing | Failure handling and recovery behavior |
+| High | MongoDB unavailable during persistence | Database failure handling |
+| Medium | SIGTERM during worker startup | Startup and shutdown race handling |
+| Medium | Repeated SIGTERM | Behavior when shutdown is requested more than once |
+| Medium | Large CSV memory measurement | Actual worker memory consumption |
+| Medium | Missing or corrupted CSV file | Input failure handling |
+
+Additional limitations:
+
+- **Bounded memory:** The current worker parses the CSV into in-memory arrays. The 250,000-record test does not prove bounded memory usage for arbitrarily large files.
+- **Concurrent imports:** Concurrent imports involving the same record identifiers or shared resources have not been fully tested.
+- **Sustained load:** Production-scale performance under sustained load has not been established.
+- **Shutdown failures:** Failure of `worker.close()` or connection cleanup has not been comprehensively tested.
+- **External service outages:** Recovery behavior when Redis or MongoDB becomes unavailable requires dedicated tests.
 
 The tests also do not establish exactly-once execution. The current reliability strategy is at-least-once job execution combined with idempotent persistence.
 
-## 6. Running the Integration Suite
+## 8. Running the Integration Suite
 
 The integration suite requires local MongoDB and Redis instances using the isolated test configuration.
 
@@ -301,4 +369,6 @@ node test/test-bson-fix.integration.js
 
 The test suite performs its own test-data cleanup and closes its connections. The MongoDB and Redis test daemons should also be stopped after the run.
 
-**The integration suite verifies the current CSV import implementation across normal execution, large workloads, retries, worker crashes, stalled-job recovery, and graceful shutdown. Further hardening and broader failure testing are still required before claiming production readiness.**
+---
+
+**Summary:** The integration suite verifies the current CSV import implementation across normal execution, large workloads, persistence checks, retries, worker crashes, BullMQ stalled-job recovery, and graceful shutdown. Further hardening and broader failure testing are still required before claiming production readiness.
