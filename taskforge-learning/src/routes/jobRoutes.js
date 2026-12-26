@@ -11,6 +11,8 @@ const router = express.Router();
 const jobController = require("../controllers/jobController.js");
 
 router.post("/", jobController.createJob);
+router.get("/", jobController.listJobs);
+router.get("/:id/errors", jobController.getJobErrors);
 router.get("/:id", jobController.getJobById);
 
 module.exports = router;

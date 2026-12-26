@@ -1,6 +1,8 @@
 const jobService = require("../services/jobService.js");
+const { parsePaginationQuery } = require("../utils/pagination.js");
 
 const SUPPORTED_JOB_TYPES = ["CSV_IMPORT"];
+const VALID_JOB_STATUSES = ["QUEUED", "PROCESSING", "COMPLETED", "FAILED"];
 
 async function createJob(req, res){
     /**
@@ -95,4 +97,97 @@ async function getJobById(req, res){
     }
 }
 
-module.exports = {createJob, getJobById}
+async function listJobs(req, res) {
+    const query = req.query || {};
+    const pagination = parsePaginationQuery(query, {
+        defaultLimit: 20,
+        maxLimit: 100
+    });
+
+    if (!pagination.valid) {
+        return res.status(400).json({
+            message: pagination.message
+        });
+    }
+
+    const { status, type } = query;
+
+    if (
+        status !== undefined &&
+        (typeof status !== "string" || !VALID_JOB_STATUSES.includes(status))
+    ) {
+        return res.status(400).json({
+            message: `Invalid status filter: ${String(status)}`
+        });
+    }
+
+    if (
+        type !== undefined &&
+        (typeof type !== "string" || !SUPPORTED_JOB_TYPES.includes(type))
+    ) {
+        return res.status(400).json({
+            message: `Unsupported job type filter: ${String(type)}`
+        });
+    }
+
+    try {
+        const result = await jobService.listJobs({
+            page: pagination.page,
+            limit: pagination.limit,
+            status,
+            type
+        });
+        return res.status(200).json(result);
+    } catch (err) {
+        return res.status(500).json({
+            message: "Failed to fetch jobs"
+        });
+    }
+}
+
+async function getJobErrors(req, res) {
+    const { id } = req.params;
+
+    if (!id || !/^[0-9a-fA-F]{24}$/.test(id)) {
+        return res.status(400).json({
+            message: "Invalid job id"
+        });
+    }
+
+    const pagination = parsePaginationQuery(req.query || {}, {
+        defaultLimit: 50,
+        maxLimit: 100
+    });
+
+    if (!pagination.valid) {
+        return res.status(400).json({
+            message: pagination.message
+        });
+    }
+
+    try {
+        const result = await jobService.getJobErrors(id, {
+            page: pagination.page,
+            limit: pagination.limit
+        });
+
+        if (!result) {
+            return res.status(404).json({
+                message: "Job not found"
+            });
+        }
+
+        return res.status(200).json(result);
+    } catch (err) {
+        if (err.name === "CastError") {
+            return res.status(400).json({
+                message: "Invalid job id"
+            });
+        }
+        return res.status(500).json({
+            message: "Failed to fetch job errors"
+        });
+    }
+}
+
+module.exports = {createJob, getJobById, listJobs, getJobErrors};
