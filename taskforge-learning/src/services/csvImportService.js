@@ -28,18 +28,37 @@ async function processCsvImportJob({ jobId, maxAttempts = 1 }) {
             throw new Error(`Invalid or missing MongoDB jobId: ${jobId}`);
         }
 
-        // Fetch the Database Job from MongoDB.
-        dbJob = await Job.findById(jobId);
+        // Mark the Database Job as PROCESSING and atomically consume any pending manual-retry token
+        // so manualRetryCount is incremented at most once even if the worker starts before the API finishes.
+        dbJob = await Job.findOneAndUpdate(
+            { _id: jobId, pendingRetryToken: { $ne: null } },
+            {
+                $set: {
+                    status: "PROCESSING",
+                    pendingRetryToken: null,
+                    retryInProgress: false
+                },
+                $inc: {
+                    attempts: 1,
+                    manualRetryCount: 1
+                }
+            },
+            { returnDocument: "after" }
+        );
 
         if (!dbJob) {
-            throw new Error(`Job not found in MongoDB for jobId: ${jobId}`);
+            dbJob = await Job.findById(jobId);
+
+            if (!dbJob) {
+                throw new Error(`Job not found in MongoDB for jobId: ${jobId}`);
+            }
+
+            // Mark the Database Job as PROCESSING.
+            dbJob.status = "PROCESSING";
+            dbJob.attempts += 1;
+
+            await dbJob.save();
         }
-
-        // Mark the Database Job as PROCESSING.
-        dbJob.status = "PROCESSING";
-        dbJob.attempts += 1;
-
-        await dbJob.save();
 
         // Validate the requested CSV file path.
         const requestedFilePath =

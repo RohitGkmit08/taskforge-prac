@@ -56,6 +56,22 @@ const jobSchema = new mongoose.Schema({
         type: Number,
         default: 0,
         min: 0
+    },
+
+    manualRetryCount: {
+        type: Number,
+        default: 0,
+        min: 0
+    },
+
+    retryInProgress: {
+        type: Boolean,
+        default: false
+    },
+
+    pendingRetryToken: {
+        type: String,
+        default: null
     }
 }, {
     timestamps: true

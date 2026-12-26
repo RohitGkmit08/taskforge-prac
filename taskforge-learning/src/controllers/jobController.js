@@ -190,4 +190,36 @@ async function getJobErrors(req, res) {
     }
 }
 
-module.exports = {createJob, getJobById, listJobs, getJobErrors};
+async function retryJob(req, res) {
+    const { id } = req.params;
+
+    if (!id || !/^[0-9a-fA-F]{24}$/.test(id)) {
+        return res.status(400).json({
+            message: "Invalid job id"
+        });
+    }
+
+    try {
+        const job = await jobService.retryJob(id);
+        return res.status(200).json({
+            job,
+            message: "Job scheduled for retry"
+        });
+    } catch (err) {
+        if (err.status === 404 || err.status === 409) {
+            return res.status(err.status).json({
+                message: err.message
+            });
+        }
+        if (err.name === "CastError") {
+            return res.status(400).json({
+                message: "Invalid job id"
+            });
+        }
+        return res.status(500).json({
+            message: "Failed to retry job"
+        });
+    }
+}
+
+module.exports = {createJob, getJobById, listJobs, getJobErrors, retryJob};

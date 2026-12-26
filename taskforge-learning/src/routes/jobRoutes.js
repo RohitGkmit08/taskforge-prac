@@ -12,6 +12,7 @@ const jobController = require("../controllers/jobController.js");
 
 router.post("/", jobController.createJob);
 router.get("/", jobController.listJobs);
+router.post("/:id/retry", jobController.retryJob);
 router.get("/:id/errors", jobController.getJobErrors);
 router.get("/:id", jobController.getJobById);
 
