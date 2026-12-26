@@ -8,15 +8,31 @@ async function createJob({type, payload}){
     })
     
     // Submit the MongoDb_Id to BullMq
-    await csvImportQueue.add("csv-import", {
-        jobId: job._id.toString()
-    },{
-         attempts: 3, //BullMQ allows up to 3 processing attempts in total.
-         backoff: {
-            type: "fixed", // Uses a fixed retry delay.
-             delay: 2000   // Waits 2 seconds before retrying.
-         }
-    })
+    try {
+        await csvImportQueue.add("csv-import", {
+            jobId: job._id.toString()
+        },{
+             attempts: 3, //BullMQ allows up to 3 processing attempts in total.
+             backoff: {
+                type: "fixed", // Uses a fixed retry delay.
+                 delay: 2000   // Waits 2 seconds before retrying.
+             }
+        });
+    } catch (queueError) {
+        try {
+            job.status = "FAILED";
+            job.error = `Queue submission failed: ${queueError.message}`;
+            await job.save();
+        } catch (saveError) {
+            console.error(
+                `Failed to mark job ${job._id} as FAILED after queue submission error:`,
+                saveError
+            );
+        }
+
+        throw queueError;
+    }
+
     return job;
 }
 

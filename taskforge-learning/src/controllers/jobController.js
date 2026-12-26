@@ -1,4 +1,6 @@
-const jobService = require("../services/jobService.js")
+const jobService = require("../services/jobService.js");
+
+const SUPPORTED_JOB_TYPES = ["CSV_IMPORT"];
 
 async function createJob(req, res){
     /**
@@ -8,17 +10,36 @@ async function createJob(req, res){
      */
     const {type, payload} = req.body || {};
 
-    if(
-        !type || 
+    if (typeof type !== "string" || !type.trim()) {
+        return res.status(400).json({
+            message: "type must be a non-empty string"
+        });
+    }
+
+    if (!SUPPORTED_JOB_TYPES.includes(type)) {
+        return res.status(400).json({
+            message: `Unsupported job type: ${type}`
+        });
+    }
+
+    if (
         !payload ||
         /**This rejects strings, numbers, and arrays as payloads. */
-        typeof payload !== "object" || 
+        typeof payload !== "object" ||
         Array.isArray(payload)
-    )
-        {
+    ) {
         return res.status(400).json({
-            message: "type and a valid payload object are required"
-        })
+            message: "payload must be a non-null object"
+        });
+    }
+
+    if (
+        typeof payload.filePath !== "string" ||
+        !payload.filePath.trim()
+    ) {
+        return res.status(400).json({
+            message: "payload.filePath must be a non-empty string"
+        });
     }
 
     try {

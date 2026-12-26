@@ -7,7 +7,7 @@
     "start": "node src/server.js",
     "worker": "node src/workers/workerRunner.js",
     "test": "npm run test:unit",
-    "test:unit": "node -c src/workers/csvImport.worker.js && node test/unit/test-csv-validator.js && node test/unit/test-batches.js",
+    "test:unit": "node -c src/workers/csvImport.worker.js && node test/unit/test-csv-validator.js && node test/unit/test-batches.js && node test/unit/test-job-creation.js",
     "test:integration": "node test/integration/test-bson-fix.integration.js",
     "test:all": "npm run test:unit && npm run test:integration"
   },
