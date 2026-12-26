@@ -1,5 +1,5 @@
 const Job = require("../models/Job.js");
-const csvImportQueue = require("../queue/csvImport.queue.js");
+const csvImportQueue = require("../queues/csvImport.queue.js");
 
 async function createJob({type, payload}){
     const job = await Job.create({

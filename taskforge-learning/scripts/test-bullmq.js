@@ -1,6 +1,6 @@
 require("dotenv").config();
 
-const csvImportQueue = require("../src/queue/csvImport.queue.js")
+const csvImportQueue = require("../src/queues/csvImport.queue.js")
 
 async function testQueue() {
     try {

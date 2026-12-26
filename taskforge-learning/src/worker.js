@@ -8,7 +8,7 @@ const connectDB = require("./config/db.js");
 async function startWorker() {
     await connectDB();
 
-    const worker = require("./worker/csvImport.worker.js");
+    const worker = require("./workers/csvImport.worker.js");
     await worker.waitUntilReady();
 
     console.log("taskforge worker has started");

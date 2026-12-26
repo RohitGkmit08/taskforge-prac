@@ -41,7 +41,7 @@ async function main() {
         };
     }
 
-    const worker = require("../../src/worker/csvImport.worker");
+    const worker = require("../../src/workers/csvImport.worker");
 
     worker.on("error", (error) => {
         console.error("Child worker error:", error);

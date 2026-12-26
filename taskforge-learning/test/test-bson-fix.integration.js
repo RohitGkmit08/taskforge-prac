@@ -22,9 +22,9 @@ const { QueueEvents } = require("bullmq");
 const Job = require("../src/models/Job");
 const ImportedRecord = require("../src/models/ImportedRecord");
 const ImportError = require("../src/models/ImportError");
-const csvImportQueue = require("../src/queue/csvImport.queue");
+const csvImportQueue = require("../src/queues/csvImport.queue");
 const connection = require("../src/config/redis");
-const worker = require("../src/worker/csvImport.worker");
+const worker = require("../src/workers/csvImport.worker");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 const LARGE_CSV_ABS_PATH = path.join(__dirname, "tmp-250k-bson-test.csv");
@@ -104,7 +104,7 @@ const STALLED_WORKER_PATH = path.join(
 const WORKER_RUNNER_PATH = path.resolve(
     PROJECT_ROOT,
     "src",
-    "worker",
+    "workers",
     "workerRunner.js"
 );
 const GRACEFUL_PRELOAD_PATH = path.join(

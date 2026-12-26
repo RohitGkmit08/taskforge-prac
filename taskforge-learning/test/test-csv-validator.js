@@ -1,4 +1,4 @@
-const {validateAndTransformRecord } = require("../src/validator/csvValidator.js");
+const {validateAndTransformRecord } = require("../src/validators/csvValidator.js");
 
 // Test 1: Valid record
 const validRecord = {

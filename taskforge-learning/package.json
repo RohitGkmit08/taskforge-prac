@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "worker": "node src/worker/workerRunner.js",
-    "test": "node -c src/worker/csvImport.worker.js && node test/test-csv-validator.js && node test/test-batches.js"
+    "worker": "node src/workers/workerRunner.js",
+    "test": "node -c src/workers/csvImport.worker.js && node test/test-csv-validator.js && node test/test-batches.js"
   },
   "keywords": [],
   "author": "",

@@ -26,7 +26,7 @@ const { Worker } = require("bullmq");
 
 const connection = require("../config/redis.js");
 const Job = require("../models/Job.js");
-const { validateAndTransformRecord } = require("../validator/csvValidator.js");
+const { validateAndTransformRecord } = require("../validators/csvValidator.js");
 const { createBatches } = require("../utils/createBatches.js");
 const ImportedRecord = require("../models/ImportedRecord.js");
 const ImportError = require("../models/ImportError.js");

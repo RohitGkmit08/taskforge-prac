@@ -1,4 +1,4 @@
-const jobService = require("../service/jobService.js")
+const jobService = require("../services/jobService.js")
 
 async function createJob(req, res){
     /**
